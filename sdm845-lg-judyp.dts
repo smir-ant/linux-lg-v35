@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * SDM845 LG V35 (judyp) as a small server.
+ * Display, touch, charger and fuel gauge are on. GPU, video codec, IPA, audio and compute DSPs are off to save power.
+ * Display and touch pins come from github.com/rouse2617/lg-v35-linux.
+ */
+
+/dts-v1/;
+
+#include "sdm845-lg-common.dtsi"
+
+/ {
+	model = "LG V35 ThinQ";
+	compatible = "lg,judyp", "qcom,sdm845";
+
+	/* 4.1 V instead of the stock 4.4 V: the phone is always on the charger, the battery lasts longer */
+	battery: battery {
+		compatible = "simple-battery";
+		charge-full-design-microamp-hours = <3300000>;
+		voltage-min-design-microvolt = <3200000>;
+		voltage-max-design-microvolt = <4100000>;
+	};
+
+	touch_vdd: regulator-touch-vdd {
+		compatible = "regulator-fixed";
+		regulator-name = "touch_vdd";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&tlmm 117 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	touch_vio: regulator-touch-vio {
+		compatible = "regulator-fixed";
+		regulator-name = "touch_vio";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		gpio = <&tlmm 116 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	reserved-memory {
+		/* From the stock V35 device tree; missing in sdm845-lg-common */
+		memory@8ab00000 {
+			reg = <0 0x8ab00000 0 0x1400000>;
+			no-map;
+		};
+
+		/* Does not survive the hard reset described in the README, only softer ones */
+		ramoops@b0000000 {
+			compatible = "ramoops";
+			reg = <0 0xb0000000 0 0x100000>;
+			record-size = <0x20000>;
+			console-size = <0x40000>;
+			no-map;
+		};
+	};
+};
+
+&adsp_pas {
+	status = "disabled";
+};
+
+&bluetooth {
+	firmware-name = "judyp/crnv21.bin";
+};
+
+&cdsp_pas {
+	status = "disabled";
+};
+
+&gmu {
+	status = "disabled";
+};
+
+&gpu {
+	status = "disabled";
+};
+
+&i2c3 {
+	status = "disabled";
+};
+
+&i2c14 {
+	clock-frequency = <400000>;
+
+	status = "okay";
+
+	touchscreen@49 {
+		compatible = "st,stmfts";
+		reg = <0x49>;
+		interrupts-extended = <&tlmm 31 IRQ_TYPE_LEVEL_LOW>;
+		avdd-supply = <&touch_vdd>;
+		vdd-supply = <&touch_vio>;
+		reset-gpios = <&tlmm 32 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&touch_default>;
+		pinctrl-names = "default";
+		touchscreen-size-x = <1440>;
+		touchscreen-size-y = <2880>;
+	};
+};
+
+&ipa {
+	status = "disabled";
+};
+
+&mdss {
+	status = "okay";
+};
+
+&mdss_dsi0 {
+	vdda-supply = <&vdda_mipi_dsi0_1p2>;
+
+	status = "okay";
+
+	display_panel: panel@0 {
+		compatible = "lg,sw43402";
+		reg = <0>;
+
+		reset-gpios = <&tlmm 6 GPIO_ACTIVE_LOW>;
+		en1-gpios = <&tlmm 2 GPIO_ACTIVE_HIGH>;
+		en2-gpios = <&tlmm 113 GPIO_ACTIVE_HIGH>;
+
+		pinctrl-0 = <&panel_default>;
+		pinctrl-names = "default";
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&mdss_dsi0_out>;
+			};
+		};
+	};
+};
+
+&mdss_dsi0_out {
+	data-lanes = <0 1 2 3>;
+	remote-endpoint = <&panel_in>;
+	qcom,te-source = "mdp_vsync_p";
+};
+
+&mdss_dsi0_phy {
+	vdds-supply = <&vdda_mipi_dsi0_pll>;
+
+	status = "okay";
+};
+
+&mss_pil {
+	firmware-name = "qcom/sdm845/LG/judyp/mba.mbn", "qcom/sdm845/LG/judyp/modem.mbn";
+};
+
+&pmi8998_charger {
+	monitored-battery = <&battery>;
+
+	status = "okay";
+};
+
+&pmi8998_fg {
+	monitored-battery = <&battery>;
+	power-supplies = <&pmi8998_charger>;
+
+	status = "okay";
+};
+
+&pmi8998_wled {
+	status = "disabled";
+};
+
+&tlmm {
+	/* gpio31 is the touch interrupt */
+	gpio-reserved-ranges = <28 3>, <81 4>;
+
+	panel_default: panel-default-state {
+		reset-pins {
+			pins = "gpio6";
+			function = "gpio";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		en-pins {
+			pins = "gpio2", "gpio113";
+			function = "gpio";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		te-pins {
+			pins = "gpio10";
+			function = "mdp_vsync";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+	};
+
+	touch_default: touch-default-state {
+		pins = "gpio31", "gpio32";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+};
+
+&venus {
+	status = "disabled";
+};
+
+&wifi {
+	qcom,calibration-variant = "lg_judyp";
+	/* Needs the ath10k patch from the README: hands the memory over before the modem runs */
+	qcom,msa-secure-size = <0x4000>;
+};

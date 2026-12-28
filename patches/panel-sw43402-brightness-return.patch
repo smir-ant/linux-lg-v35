@@ -1,0 +1,27 @@
+panel-lg-sw43402: return 0 from the brightness callback
+
+mipi_dsi_dcs_write() returns the number of bytes written. Passed on, it
+became the result of write() to the brightness file, and systemd-backlight
+hung for 90 seconds at boot.
+
+Applies to the driver in github.com/rouse2617/lg-v35-linux.
+
+--- a/drivers/gpu/drm/panel/panel-lg-sw43402.c
++++ b/drivers/gpu/drm/panel/panel-lg-sw43402.c
+@@ -191,9 +191,13 @@
+ {
+ 	struct mipi_dsi_device *dsi = bl_get_data(bl);
+ 	u8 brightness = backlight_get_brightness(bl);
+-
+-	return mipi_dsi_dcs_write(dsi, MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
+-				  &brightness, 1);
++	ssize_t ret;
++
++	/* A positive byte count would reach userspace as the result of write() */
++	ret = mipi_dsi_dcs_write(dsi, MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
++				 &brightness, 1);
++
++	return ret < 0 ? ret : 0;
+ }
+ 
+ static const struct backlight_ops sw43402_bl_ops = {

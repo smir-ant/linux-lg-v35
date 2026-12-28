@@ -1,0 +1,67 @@
+Input: stmfts - support the controller of the LG V35
+
+Two differences from what the driver expects:
+
+- After power-on and after every system reset the controller keeps its
+  interrupt line silent, so probe times out and no touch is ever reported.
+  Writing b6 00 2c 41 turns the interrupts on.
+- The coordinates are packed differently: event[1] and event[2] hold the
+  high eight bits of x and y, event[3] the low four bits of both. Read the
+  usual way, most touches land outside the screen.
+
+Both changes apply to every "st,stmfts" device. For upstream they would
+need a device-specific compatible.
+
+--- a/drivers/input/touchscreen/stmfts.c
++++ b/drivers/input/touchscreen/stmfts.c
+@@ -258,8 +258,9 @@
+ 					const u8 event[])
+ {
+ 	u8 slot_id = (event[0] & STMFTS_MASK_TOUCH_ID) >> 4;
+-	u16 x = event[1] | ((event[2] & STMFTS_MASK_X_MSB) << 8);
+-	u16 y = (event[2] >> 4) | (event[3] << 4);
++	/* LG V35: event[3] holds the low four bits of both coordinates */
++	u16 x = (event[1] << 4) | (event[3] >> 4);
++	u16 y = (event[2] << 4) | (event[3] & 0x0f);
+ 	u8 maj = event[4];
+ 	u8 min = event[5];
+ 	u8 orientation = event[6];
+@@ -584,6 +585,18 @@
+ 	return IRQ_HANDLED;
+ }
+ 
++/* LG V35: after every reset the controller keeps its interrupt line off */
++static int stmfts_enable_controller_irq(struct stmfts_data *sdata)
++{
++	static const u8 cmd[] = { 0xb6, 0x00, 0x2c, 0x41 };
++	int err;
++
++	msleep(50);
++	err = i2c_master_send(sdata->client, cmd, sizeof(cmd));
++
++	return err == sizeof(cmd) ? 0 : err < 0 ? err : -EIO;
++}
++
+ static int stmfts_command(struct stmfts_data *sdata, const u8 cmd)
+ {
+ 	int err;
+@@ -591,6 +604,8 @@
+ 	reinit_completion(&sdata->cmd_done);
+ 
+ 	err = i2c_smbus_write_byte(sdata->client, cmd);
++	if (!err && cmd == STMFTS_SYSTEM_RESET)
++		err = stmfts_enable_controller_irq(sdata);
+ 	if (err)
+ 		return err;
+ 
+@@ -952,6 +967,10 @@
+ 	}
+ 
+ 	enable_irq(sdata->client->irq);
++
++	err = stmfts_enable_controller_irq(sdata);
++	if (err)
++		dev_warn(&sdata->client->dev, "no interrupts from controller: %d\n", err);
+ 
+ 	if (!wait_for_completion_timeout(&sdata->cmd_done,
+ 					 msecs_to_jiffies(timeout))) {
